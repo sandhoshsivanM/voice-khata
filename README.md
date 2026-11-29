@@ -1,14 +1,37 @@
 # Voice Khata
 
-A credit (udhaar) ledger for kirana shops that the shopkeeper **speaks into**, in Tamil, Hindi, English or a mix of them.
+[![CI](https://github.com/sandhoshsivanM/voice-khata/actions/workflows/ci.yml/badge.svg)](https://github.com/sandhoshsivanM/voice-khata/actions/workflows/ci.yml)
+[![Live demo](https://img.shields.io/badge/live%20demo-open-0f5132)](https://sandhoshsivanm.github.io/voice-khata/)
+![Theme](https://img.shields.io/badge/theme-Livelihoods%20%26%20small%20business-c2410c)
+![No API keys](https://img.shields.io/badge/API%20keys-none-0f5132)
+
+**A credit (udhaar) ledger for kirana shops that the shopkeeper speaks into, in Tamil, Hindi, English or a mix of them.**
 
 > "Murugan, rendu kilo sugar, oru oil packet, 180 rupees, udhaar"
 > → *"Murugan, 180 ரூபாய் கடன். மொத்தம் 1,470."* → saved after 3 seconds unless they say "illa".
 
-Shopkeepers record credit 40–100 times a day, at the counter, with both hands busy. Typing does not fit that moment, and many shopkeepers are not comfortable typing. Voice Khata makes speaking the main way to use the ledger; the screen is only for review.
+<p align="center">
+  <img src="docs/deck/img/pending.png" width="230" alt="An entry being read back, saving in 3 seconds">
+  <img src="docs/deck/img/today.png" width="230" alt="Today's entries">
+  <img src="docs/deck/img/balance.png" width="230" alt="A customer's balance and history">
+  <img src="docs/deck/img/fix.png" width="230" alt="Asking for a fix when unsure">
+</p>
 
-**Live demo:** https://sandhoshsivanm.github.io/voice-khata/ (open in Chrome; on Android, "Add to Home screen" installs it)  
-**Pitch deck:** [docs/pitch-deck.pdf](docs/pitch-deck.pdf) · **Demo script:** [docs/demo-script.md](docs/demo-script.md)
+Shopkeepers record credit dozens of times a day, at the counter, with both hands busy. Typing does not fit that moment, and many shopkeepers are not comfortable typing. Voice Khata makes speaking the main way to use the ledger; the screen is only for review.
+
+| | |
+|---|---|
+| **Live demo** | https://sandhoshsivanm.github.io/voice-khata/ (Chrome; on Android, "Add to Home screen" installs it) |
+| **Pitch deck** | [docs/pitch-deck.pdf](docs/pitch-deck.pdf) (source: [docs/deck/deck.html](docs/deck/deck.html)) |
+| **Run locally** | `docker compose up --build`, then open http://localhost:8080 |
+
+## For judges: a 60-second test
+
+1. `docker compose up --build`, then open **http://localhost:8080** in Chrome and allow the microphone. (Or use the live demo link.)
+2. Keep the **தமிழ்** chip selected, tap the orange mic and say: **"Murugan, rendu kilo sugar, 180 rupees, udhaar"**. Listen to the read-back; it saves after 3 seconds.
+3. Tap again and say **"Selvi 200 rupees"**, then **"illa"** while the bar fills. Nothing is saved.
+4. Switch to **हिंदी** and say **"Ramesh ne 200 diye"**, then **"Murugan ka kitna baaki hai?"**
+5. No microphone? Tap **Type instead** and type the same sentences: the same pipeline runs.
 
 ## Run it (one command)
 
