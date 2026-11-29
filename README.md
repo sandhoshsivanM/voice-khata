@@ -7,6 +7,9 @@ A credit (udhaar) ledger for kirana shops that the shopkeeper **speaks into**, i
 
 Shopkeepers record credit 40–100 times a day, at the counter, with both hands busy. Typing does not fit that moment, and many shopkeepers are not comfortable typing. Voice Khata makes speaking the main way to use the ledger; the screen is only for review.
 
+**Live demo:** https://sandhoshsivanm.github.io/voice-khata/ (open in Chrome; on Android, "Add to Home screen" installs it)  
+**Pitch deck:** [docs/pitch-deck.pdf](docs/pitch-deck.pdf) · **Demo script:** [docs/demo-script.md](docs/demo-script.md)
+
 ## Run it (one command)
 
 ```bash
