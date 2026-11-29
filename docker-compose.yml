@@ -1,0 +1,13 @@
+# Start the app with one command:  docker compose up --build
+# Then open http://localhost:8080 in Chrome (microphone works on localhost).
+services:
+  voice-khata:
+    build: .
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
