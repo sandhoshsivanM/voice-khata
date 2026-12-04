@@ -134,7 +134,10 @@ const MIC_ERRORS = {
 
 /** One push-to-talk turn. Returns the recogniser's alternatives, or null. */
 async function listen({ quiet = false, ...opts } = {}) {
-  if (!recognizer.supported) { showMicHelp('helpUnavailable'); showTypebox(true); return null; }
+  if (!recognizer.supported) {
+    if (!quiet) { showMicHelp('helpUnavailable'); showTypebox(true); await say(reply('speechUnavailable')); }
+    return null;
+  }
   if (!window.isSecureContext) {
     if (!quiet) { showMicHelp('helpNotSecure', location.origin); showTypebox(true); await say(reply('micBlocked')); }
     return null;
@@ -834,7 +837,7 @@ async function init() {
   if (!state.customers.length && !(await store.getMeta('seeded'))) await loadDemo();
   bind();
   renderAll();
-  if (!recognizer.supported) showTypebox(true);
+  if (!recognizer.supported) { showTypebox(true); showMicHelp('helpUnavailable'); }
   // Say up front if the mic is already blocked, instead of after the first tap.
   navigator.permissions?.query({ name: 'microphone' })
     .then((st) => { if (st.state === 'denied') showMicHelp('helpBlocked', 'not-allowed'); })

@@ -10,12 +10,15 @@ import { LANGS } from './i18n.js';
 const SR = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
 // Chrome on Android repeats results in continuous mode, so let it end on its own there.
 const ANDROID = /Android/i.test(globalThis.navigator?.userAgent ?? '');
+// Firefox may expose SpeechRecognition but has no working speech service behind
+// it, so every attempt fails with a misleading "not allowed". Treat it as unsupported.
+const FIREFOX = /Firefox\//.test(globalThis.navigator?.userAgent ?? '');
 
 export function createRecognizer() {
   let active = null;
 
   return {
-    supported: Boolean(SR),
+    supported: Boolean(SR) && !FIREFOX,
     get listening() { return active !== null; },
     stop() { active?.stop(); },
     abort() { active?.abort(); },
@@ -26,7 +29,7 @@ export function createRecognizer() {
      * Resolves { alternatives: [{ transcript, confidence }], error }.
      */
     listen({ lang = 'ta', maxMs = 10000, silenceMs = 1500, startTimeoutMs = 6000, onInterim } = {}) {
-      if (!SR) return Promise.resolve({ alternatives: [], error: 'not-supported' });
+      if (!SR || FIREFOX) return Promise.resolve({ alternatives: [], error: 'not-supported' });
       active?.abort();
 
       return new Promise((resolve) => {
