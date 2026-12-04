@@ -82,6 +82,7 @@ Pick the language chip first (தமிழ் / हिंदी / English). Then
 ## Privacy and security
 
 - The ledger is stored **only on the phone** (IndexedDB). There is no server and no account. **Settings → Download backup** exports a JSON copy.
+- **Field-test log** (Settings, off by default) records how each spoken turn ended (saved first time, corrected, cancelled, not understood) on the phone only, for testing with real shopkeepers. See [docs/field-test.md](docs/field-test.md).
 - **Speech goes to the browser's provider.** In Chrome, speech recognition sends audio to Google's servers. The prototype says so here, and the speech layer (`app/js/speech.js`) is one small interface so an on-device model can replace it (see *Next*).
 - The ledger is **append-only**. Nothing is deleted. Undo adds a reversing entry, and balances are always computed from entries, in paise, never stored. That keeps a full history for any dispute.
 - All screen text is built with `textContent`, never `innerHTML`, so nothing spoken or typed can inject markup.

@@ -2,11 +2,11 @@
 // saves entries with no network. (Speech recognition in Chrome still needs one;
 // typing works offline.)
 
-const CACHE = 'voice-khata-v1';
+const CACHE = 'voice-khata-v2';
 const ASSETS = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg',
   'js/app.js', 'js/parser.js', 'js/phonetic.js', 'js/ledger.js', 'js/i18n.js',
-  'js/store.js', 'js/speech.js', 'js/seed.js', 'js/sounds.js',
+  'js/store.js', 'js/speech.js', 'js/seed.js', 'js/sounds.js', 'js/fieldlog.js',
 ];
 
 self.addEventListener('install', (event) => {

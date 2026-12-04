@@ -18,6 +18,7 @@ import {
   inr, joinReplies, LANGS, num, reminderMessage, reply, UI, upiLink, whatsappLink,
 } from './i18n.js';
 import { openStore } from './store.js';
+import { finishTurn, isRetry, noteHeard, startTurn, summarize } from './fieldlog.js';
 import { createRecognizer, speak, stopSpeaking } from './speech.js';
 import { seedData } from './seed.js';
 import { beep, chime, thud } from './sounds.js';
@@ -28,13 +29,15 @@ const LOW_CONFIDENCE = 0.4;
 const state = {
   customers: [],
   entries: [],
-  settings: { shopName: 'Sri Murugan Stores', upiId: '', lang: 'ta', speak: true },
+  settings: { shopName: 'Sri Murugan Stores', upiId: '', lang: 'ta', speak: true, fieldTest: false },
   mode: { name: 'idle' },
   replyLang: null,
   fails: 0,
   view: 'today',
   lastSaved: null,
   sentReminders: new Set(),
+  turn: null, // the field-test turn in progress (see fieldlog.js)
+  fieldlog: [],
 };
 
 let store;
@@ -71,6 +74,31 @@ function fill(el, ...children) {
   el.replaceChildren(...children.flat(Infinity).filter((c) => c != null && c !== false));
 }
 
+// ---------------------------------------------------------------- field-test turns
+
+/** A new thing the shopkeeper wants to do. A quick re-tap after "say again" continues the last one. */
+function beginTurn(input) {
+  if (state.turn && state.mode.name === 'idle' && !isRetry(state.turn)) endTurn('failed');
+  if (!state.turn) state.turn = startTurn({ input, lang: state.settings.lang });
+}
+
+function endTurn(outcome, extra) {
+  const t = state.turn;
+  state.turn = null;
+  if (!t || !state.settings.fieldTest) return;
+  const item = finishTurn(t, outcome, extra);
+  state.fieldlog.push(item);
+  store.put('fieldlog', item).catch((err) => console.error(err));
+}
+
+/** An undo means the save was wrong: the log should say so. */
+function markUndone(entryId) {
+  const item = state.fieldlog.find((t) => t.entryId === entryId);
+  if (!item) return;
+  item.undone = true;
+  store.put('fieldlog', item).catch((err) => console.error(err));
+}
+
 // ---------------------------------------------------------------- speaking and listening
 
 async function say(r) {
@@ -85,9 +113,32 @@ function setListening(on) {
   $('#mic-label').textContent = on ? ui('listening') : ui('tapToSpeak');
 }
 
+/** Why the mic failed, in steps the shopkeeper (or a judge) can follow. Shows the raw code too. */
+function showMicHelp(kind, code) {
+  const box = $('#mic-help');
+  if (!kind) { box.hidden = true; return; }
+  fill(box,
+    h('strong', {}, ui('helpTitle')),
+    h('ol', {}, ui(kind).map((step) => h('li', {}, step))),
+    code ? h('p', { class: 'muted' }, `(${code})`) : null);
+  box.hidden = false;
+}
+
+/** Speech errors that mean "the mic or the speech service can't be used": say why, offer typing. */
+const MIC_ERRORS = {
+  'not-allowed': ['micBlocked', 'helpBlocked'],
+  'service-not-allowed': ['speechUnavailable', 'helpUnavailable'],
+  'language-not-supported': ['speechUnavailable', 'helpUnavailable'],
+  'audio-capture': ['noMic', 'helpNoMic'],
+};
+
 /** One push-to-talk turn. Returns the recogniser's alternatives, or null. */
 async function listen({ quiet = false, ...opts } = {}) {
-  if (!recognizer.supported) { showTypebox(true); return null; }
+  if (!recognizer.supported) { showMicHelp('helpUnavailable'); showTypebox(true); return null; }
+  if (!window.isSecureContext) {
+    if (!quiet) { showMicHelp('helpNotSecure', location.origin); showTypebox(true); await say(reply('micBlocked')); }
+    return null;
+  }
   if (!navigator.onLine) {
     if (!quiet) { await say(reply('speechOffline')); showTypebox(true); }
     return null;
@@ -101,11 +152,13 @@ async function listen({ quiet = false, ...opts } = {}) {
     ...opts,
   });
   setListening(false);
-  if (res.error === 'not-allowed' || res.error === 'service-not-allowed') {
-    await say(reply('micBlocked'));
-    showTypebox(true);
+  const micError = MIC_ERRORS[res.error];
+  if (micError) {
+    console.warn('speech recognition error:', res.error);
+    if (!quiet) { showMicHelp(micError[1], res.error); showTypebox(true); await say(reply(micError[0])); }
     return null;
   }
+  showMicHelp(null);
   if (res.error === 'network') {
     if (!quiet) { await say(reply('speechOffline')); showTypebox(true); }
     return null;
@@ -123,6 +176,7 @@ async function followUp(voice) {
 async function onMic() {
   if (recognizer.listening) { recognizer.stop(); return; }
   if (state.mode.name === 'pending') await saveNow();
+  beginTurn('voice');
   const alts = await listen();
   if (alts) await handle(alts, { voice: true });
 }
@@ -150,6 +204,7 @@ function bestParse(alts) {
 async function handle(alts, { voice }) {
   const text = alts[0].transcript;
   $('#heard').textContent = text;
+  if (state.turn) noteHeard(state.turn, text);
   hideFix();
   showTypebox(false);
 
@@ -194,8 +249,8 @@ async function handle(alts, { voice }) {
     case 'today': return answerToday();
     case 'top': return answerTop();
     case 'remind': return askRemind(voice);
-    case 'no': return undoRecent();
-    case 'yes': return undefined;
+    case 'no': state.turn = null; return undoRecent();
+    case 'yes': state.turn = null; return undefined;
     default: return notUnderstood(alt.transcript, p, voice);
   }
 }
@@ -203,6 +258,7 @@ async function handle(alts, { voice }) {
 async function notUnderstood(text, p, voice, keepMode = false) {
   if (!keepMode) { state.mode = { name: 'idle' }; hideQuestion(); }
   state.fails += 1;
+  if (state.turn) state.turn.retries += 1;
   thud();
   if (state.fails < 2) {
     await say(reply('again'));
@@ -250,7 +306,7 @@ async function addCustomerAndContinue(draft, voice) {
   const customer = { id: newId(), name: draft.spokenName, aliases: [], phone: '', lang: draft.lang, createdAt: Date.now() };
   await store.put('customers', customer);
   state.customers.push(customer);
-  Object.assign(draft, { customerId: customer.id, name: customer.name });
+  Object.assign(draft, { customerId: customer.id, name: customer.name, isNew: true });
   renderCustomers();
   return continueDraft(draft, voice);
 }
@@ -291,7 +347,10 @@ async function beginPending(draft, voice) {
     if (p.intent === 'no') return cancelPending();
     await commit(draft);
     // Fast shopkeepers say the next entry straight away.
-    if (p.intent !== 'yes' && p.intent !== 'unknown') return handle([{ transcript: heard, confidence: 1 }], { voice: true });
+    if (p.intent !== 'yes' && p.intent !== 'unknown') {
+      beginTurn('voice');
+      return handle([{ transcript: heard, confidence: 1 }], { voice: true });
+    }
     return;
   }
   await wait(deadline - Date.now());
@@ -311,6 +370,7 @@ async function commit(draft) {
   state.entries.push(entry);
   state.lastSaved = { id: entry.id, at: Date.now() };
   state.fails = 0;
+  endTurn('saved', { intent: 'entry', amount: draft.amount, newCustomer: !!draft.isNew, entryId: entry.id });
   chime();
   hidePending();
   renderToday();
@@ -329,6 +389,7 @@ async function saveNow() {
 
 async function cancelPending() {
   state.mode = { name: 'idle' };
+  endTurn('cancelled', { intent: 'entry' });
   recognizer.abort();
   stopSpeaking();
   hidePending();
@@ -337,6 +398,7 @@ async function cancelPending() {
 }
 
 async function cancelled() {
+  endTurn('cancelled', { intent: state.mode.name === 'confirmRemind' ? 'remind' : 'entry' });
   state.mode = { name: 'idle' };
   hideQuestion();
   hidePending();
@@ -357,6 +419,7 @@ async function undoEntry(id) {
   await store.put('entries', reversal);
   state.entries.push(reversal);
   if (state.lastSaved?.id === id) state.lastSaved = null;
+  markUndone(id);
   thud();
   renderToday();
   renderCustomers();
@@ -367,6 +430,7 @@ async function undoEntry(id) {
 // ---------------------------------------------------------------- questions
 
 async function answerBalance(p) {
+  endTurn('question', { intent: 'balance' });
   const c = p.customer ? customerById(p.customer.id) : null;
   if (!c) return say(p.spokenName ? reply('noCustomer', { name: p.spokenName }) : reply('again'));
   const balance = balanceOf(state.entries, c.id);
@@ -381,12 +445,14 @@ async function answerBalance(p) {
 }
 
 function answerToday() {
+  endTurn('question', { intent: 'today' });
   showView('today');
   const s = todaySummary(state.entries);
   return say(s.count ? reply('today', s) : reply('todayNone'));
 }
 
 function answerTop() {
+  endTurn('question', { intent: 'top' });
   showView('customers');
   const top = topDues(state.entries, 3);
   if (!top.length) return say(reply('noDues'));
@@ -396,7 +462,7 @@ function answerTop() {
 
 async function askRemind(voice) {
   const dues = dueList(state.entries);
-  if (!dues.length) return say(reply('noDues'));
+  if (!dues.length) { endTurn('question', { intent: 'remind' }); return say(reply('noDues')); }
   const total = dues.reduce((s, d) => s + d.balance, 0);
   state.mode = { name: 'confirmRemind' };
   showQuestion({ text: `${dues.length} · ${inr(total)}`, yesNo: true });
@@ -564,6 +630,7 @@ function sendReminder(c, balance) {
 }
 
 function openReminders() {
+  endTurn('question', { intent: 'remind' });
   state.mode = { name: 'idle' };
   hideQuestion();
   const dlg = $('#remind-dialog');
@@ -598,11 +665,15 @@ function openSettings() {
   const shop = h('input', { type: 'text', value: s.shopName, maxlength: '60', autocomplete: 'off' });
   const upi = h('input', { type: 'text', value: s.upiId, maxlength: '60', placeholder: 'shopname@okbank', autocomplete: 'off', pattern: '[A-Za-z0-9._\\-]{2,}@[A-Za-z]{2,}' });
   const voiceOn = h('input', { type: 'checkbox', checked: s.speak });
+  const fieldOn = h('input', { type: 'checkbox', checked: s.fieldTest });
   const form = h('form', { class: 'sheet', method: 'dialog' },
     h('header', { class: 'sheet-head' }, h('h2', {}, ui('settings'))),
     h('label', {}, ui('shopName'), shop),
     h('label', {}, ui('upiId'), upi),
     h('label', { class: 'check' }, voiceOn, ui('speakReplies')),
+    h('label', { class: 'check' }, fieldOn, ui('fieldTest')),
+    h('p', { class: 'muted' }, ui('fieldTestHint')),
+    fieldStats(),
     h('div', { class: 'row' },
       h('button', { class: 'btn ghost', type: 'button', onclick: exportData }, ui('exportData')),
       h('button', { class: 'btn ghost danger', type: 'button', onclick: resetDemo }, ui('resetDemo'))),
@@ -610,7 +681,7 @@ function openSettings() {
   );
   form.addEventListener('submit', async (ev) => {
     if (!upi.checkValidity()) { ev.preventDefault(); upi.reportValidity(); return; }
-    Object.assign(s, { shopName: shop.value.trim() || s.shopName, upiId: upi.value.trim(), speak: voiceOn.checked });
+    Object.assign(s, { shopName: shop.value.trim() || s.shopName, upiId: upi.value.trim(), speak: voiceOn.checked, fieldTest: fieldOn.checked });
     await store.setMeta('settings', s);
     renderAll();
   });
@@ -618,14 +689,54 @@ function openSettings() {
   dlg.showModal();
 }
 
-function exportData() {
-  const blob = new Blob([JSON.stringify({
-    exportedAt: new Date().toISOString(),
-    settings: state.settings, customers: state.customers, entries: state.entries,
-  }, null, 2)], { type: 'application/json' });
-  const a = h('a', { href: URL.createObjectURL(blob), download: `voice-khata-${new Date().toISOString().slice(0, 10)}.json` });
+/** The accuracy panel: real numbers from the field-test log, shown in Settings. */
+function fieldStats() {
+  if (!state.fieldlog.length) return null;
+  const st = summarize(state.fieldlog);
+  const row = (label, value) => h('div', {}, h('dt', {}, label), h('dd', {}, value));
+  return h('section', { class: 'field-stats' },
+    h('dl', {},
+      row(ui('statEntries'), num(st.entryTurns)),
+      row(ui('statFirstTime'), `${num(st.firstTime)} (${st.firstTimePct}%)`),
+      row(ui('statCorrected'), num(st.corrected)),
+      row(ui('statCancelled'), num(st.cancelled)),
+      row(ui('statFailed'), num(st.failed)),
+      st.medianSaveMs == null ? null : row(ui('statMedian'), `${(st.medianSaveMs / 1000).toFixed(1)} s`),
+      st.typed ? row(ui('statTyped'), num(st.typed)) : null),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn ghost', type: 'button', onclick: exportFieldLog }, ui('exportLog')),
+      h('button', { class: 'btn ghost danger', type: 'button', onclick: clearFieldLog }, ui('clearLog'))),
+  );
+}
+
+function download(name, data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function exportFieldLog() {
+  const day = new Date().toISOString().slice(0, 10);
+  download(`voice-khata-fieldlog-${day}.json`, {
+    exportedAt: new Date().toISOString(),
+    summary: summarize(state.fieldlog),
+    turns: state.fieldlog,
+  });
+}
+
+async function clearFieldLog() {
+  if (!window.confirm(ui('confirmClearLog'))) return;
+  await store.clearStore('fieldlog');
+  state.fieldlog = [];
+  $('#settings-dialog').close();
+}
+
+function exportData() {
+  download(`voice-khata-${new Date().toISOString().slice(0, 10)}.json`, {
+    exportedAt: new Date().toISOString(),
+    settings: state.settings, customers: state.customers, entries: state.entries,
+  });
 }
 
 async function resetDemo() {
@@ -691,12 +802,15 @@ function bind() {
     const text = $('#type-input').value.trim();
     if (!text) return;
     $('#type-input').value = '';
+    beginTurn('typed');
     handle([{ transcript: text, confidence: 1 }], { voice: false });
   });
   $('#fix').addEventListener('submit', (ev) => {
     ev.preventDefault();
     const text = $('#fix-input')?.value.trim();
-    if (text) handle([{ transcript: text, confidence: 1 }], { voice: false });
+    if (!text) return;
+    if (state.turn) state.turn.fixed = true; else beginTurn('typed');
+    handle([{ transcript: text, confidence: 1 }], { voice: false });
   });
   // Space bar works as the mic button on a laptop (handy for demos).
   document.addEventListener('keydown', (ev) => {
@@ -716,10 +830,15 @@ async function init() {
   if (saved) Object.assign(state.settings, saved);
   state.customers = await store.all('customers');
   state.entries = await store.all('entries');
+  state.fieldlog = await store.all('fieldlog');
   if (!state.customers.length && !(await store.getMeta('seeded'))) await loadDemo();
   bind();
   renderAll();
   if (!recognizer.supported) showTypebox(true);
+  // Say up front if the mic is already blocked, instead of after the first tap.
+  navigator.permissions?.query({ name: 'microphone' })
+    .then((st) => { if (st.state === 'denied') showMicHelp('helpBlocked', 'not-allowed'); })
+    .catch(() => {});
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 

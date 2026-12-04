@@ -1,7 +1,8 @@
 // On-device storage (IndexedDB). Nothing leaves the phone: there is no server.
 
 const DB_NAME = 'voice-khata';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
+// "Reset demo data" clears these. The field-test log is kept: it is the test's evidence.
 const STORES = ['customers', 'entries', 'meta'];
 
 function openDb() {
@@ -12,6 +13,7 @@ function openDb() {
       if (!db.objectStoreNames.contains('customers')) db.createObjectStore('customers', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('entries')) db.createObjectStore('entries', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
+      if (!db.objectStoreNames.contains('fieldlog')) db.createObjectStore('fieldlog', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -59,6 +61,12 @@ export async function openStore() {
     async setMeta(key, value) {
       const tx = db.transaction('meta', 'readwrite');
       tx.objectStore('meta').put({ key, value });
+      await done(tx);
+    },
+
+    async clearStore(store) {
+      const tx = db.transaction(store, 'readwrite');
+      tx.objectStore(store).clear();
       await done(tx);
     },
 
